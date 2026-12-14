@@ -1,0 +1,33 @@
+{
+    "grants": {
+        "reports": {
+            "teams": ["analysts"],
+            "actions": ["read", "list"],
+            "max_ttl": 3600
+        },
+        "exports": {
+            "teams": ["analysts", "ops"],
+            "actions": ["write"]
+        }
+    },
+    "denies": {
+        "contractors": {
+            "teams": ["contractors"]
+        }
+    },
+    "teams": {
+        "analysts": {
+            "members": ["svc-etl"]
+        },
+        "ops": {
+            "members": []
+        },
+        "contractors": {
+            "members": ["temp-1"]
+        }
+    },
+    "limits": {
+        "region": "eu",
+        "rate": 100
+    }
+}

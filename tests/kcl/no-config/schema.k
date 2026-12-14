@@ -1,0 +1,2 @@
+schema Site:
+    text: str

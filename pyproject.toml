@@ -1,0 +1,27 @@
+# The Python package on PyPI: the crate built with its python feature, one abi3 wheel per platform.
+# Its version is the crate's.
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "remoteconf"
+description = "Typed remote configuration on an object store"
+readme = "README.md"
+license = "MPL-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/dixence/remoteconf"
+
+[tool.maturin]
+no-default-features = true
+features = ["python"]
+module-name = "remoteconf"
+include = [{ path = "remoteconf.pyi", format = "sdist" }]
+
+# maturin's SBOM names crates no wheel holds, the browser's and other platforms' among them.
+[tool.maturin.sbom]
+rust = false

@@ -1,0 +1,21 @@
+{
+    "grants": {
+        "exports": {
+            "teams": ["analysts"],
+            "actions": ["read", "delete"]
+        },
+        "reports": {
+            "teams": ["analysts", "ghosts"],
+            "actions": ["read"]
+        }
+    },
+    "teams": {
+        "analysts": {
+            "members": ["svc-etl"]
+        }
+    },
+    "limits": {
+        "region": "us",
+        "rate": 2000
+    }
+}

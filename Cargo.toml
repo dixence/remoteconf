@@ -1,0 +1,85 @@
+[package]
+name         = "remoteconf"
+version      = "0.0.1"
+edition      = "2024"
+rust-version = "1.98"
+description  = "Typed remote configuration on an object store"
+license      = "MPL-2.0"
+repository   = "https://github.com/dixence/remoteconf"
+readme       = "README.md"
+keywords     = ["configuration", "s3", "wasm"]
+categories   = ["config"]
+# What the crate, the sdist and the npm package need, and nothing else of the repository.
+include      = ["/src/**/*.rs", "!/src/**/tests.rs", "!/src/**/*_tests.rs", "!/src/**/tests/**", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name              = "remoteconf"
+required-features = ["cli"]
+
+[features]
+default = ["native"]
+# The reader and the S3 store over reqwest and tokio.
+native  = ["dep:reqwest", "dep:tokio"]
+# The reader in a browser: fetch, timers and randomness of the page.
+wasm    = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "getrandom/wasm_js"]
+# Planning and applying writes, schemas, compaction and the status.
+writer  = ["native"]
+# A schema's reader form and its whole-configuration checks from a KCL module, run by the pinned kcl
+# binary, downloaded on first use.
+kcl     = ["native", "dep:tar", "dep:flate2"]
+# `remoteconf proxy`: serves a cluster's readers the states it confirmed, on hyper.
+proxy   = ["native", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:tracing-subscriber", "tokio/net", "tokio/rt-multi-thread", "tokio/macros"]
+cli     = ["writer", "kcl", "proxy", "dep:clap", "tokio/rt-multi-thread", "tokio/macros"]
+# A local copy in a ConfigMap, through the API server the pod reaches.
+kubernetes = ["native", "dep:flate2", "tokio/macros"]
+# The Python module the wheels on PyPI carry (pyproject.toml).
+python  = ["native", "dep:pyo3"]
+
+[dependencies]
+age            = { version = "0.13", default-features = false }
+async-trait    = "0.1"
+base64         = "0.22"
+futures        = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+getrandom      = "0.3"
+hex            = "0.4"
+hmac           = "0.12"
+quick-xml      = "0.41"
+serde          = { version = "1", features = ["derive"] }
+serde_json     = "1"
+sha2           = "0.10"
+thiserror      = "2"
+tracing        = "0.1"
+
+reqwest = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
+tokio   = { version = "1", features = ["time", "fs", "sync", "rt"], optional = true }
+flate2  = { version = "1", optional = true }
+tar     = { version = "0.4", default-features = false, optional = true }
+
+wasm-bindgen         = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys               = { version = "0.3", optional = true }
+web-sys              = { version = "0.3", optional = true, features = ["Window", "WorkerGlobalScope", "Request", "RequestInit", "Response", "Headers", "AbortController"] }
+
+clap = { version = "4", features = ["derive", "env"], optional = true }
+
+hyper              = { version = "1", features = ["server", "http1"], optional = true }
+hyper-util         = { version = "0.1", features = ["tokio"], optional = true }
+http-body-util     = { version = "0.1", optional = true }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"], optional = true }
+
+# One wheel per platform for every Python from 3.10.
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"], optional = true }
+
+# age reaches getrandom 0.4 through rand 0.10, which builds for a browser only with its wasm_js backend.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "test-util"] }
+tempfile = "3"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(remoteconf_herald)", "cfg(remoteconf_specs)"] }

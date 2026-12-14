@@ -1,0 +1,233 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  MISE_VERSION: "2026.11.4"
+  # Rust embeds source locations in panic messages, even in optimized binaries.
+  RUSTFLAGS: >-
+    --remap-path-prefix=/home/runner=/build/runner
+    --remap-path-prefix=/Users/runner=/build/runner
+    --remap-path-prefix=/root=/build/container
+    --remap-path-prefix=/github/workspace=/build/source
+    --remap-path-prefix=/github/home=/build/runner
+    --remap-path-prefix=/io=/build/source
+    --remap-path-prefix=C:\Users\runneradmin=/build/runner
+    --remap-path-prefix=D:\a=/build/source
+
+# Main builds the same artifacts as a release without requesting publishing credentials.
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.versions.outputs.rust }}
+      maturin: ${{ steps.versions.outputs.maturin }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install: false
+      - name: Check the tag is the crate's version
+        if: github.ref_type == 'tag'
+        run: |
+          version="$(sed -n 's/^version *= *"\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME, crate version $version" >&2
+            exit 1
+          fi
+      # maturin-action builds the Linux wheels in a manylinux container, which installs its own Rust.
+      - id: versions
+        run: |
+          echo "rust=$(mise tool rust --requested)" >> "$GITHUB_OUTPUT"
+          echo "maturin=$(mise tool maturin --requested)" >> "$GITHUB_OUTPUT"
+
+  crate:
+    needs:
+      - check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: rust
+      - run: cargo package --locked
+      - run: python3 .github/check_packages.py target/package/*.crate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-crate
+          path: target/package/*.crate
+          if-no-files-found: error
+
+  wheels:
+    needs:
+      - check
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64
+          - os: ubuntu-latest
+            target: aarch64
+          - os: macos-latest
+            target: aarch64
+          - os: macos-latest
+            target: x86_64
+          - os: windows-latest
+            target: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          target: ${{ matrix.target }}
+          rust-toolchain: ${{ needs.check.outputs.rust }}
+          maturin-version: ${{ needs.check.outputs.maturin }}
+          manylinux: auto
+          docker-options: -e RUSTFLAGS
+          args: --release --locked --out dist
+      - run: python3 .github/check_packages.py dist/*.whl
+        shell: bash
+      - name: Exercise the installed seed reader
+        if: matrix.os == 'ubuntu-latest' && matrix.target == 'x86_64'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/seed"
+          "$RUNNER_TEMP/seed/bin/python" -m pip install --no-index dist/*.whl
+          "$RUNNER_TEMP/seed/bin/python" tests/test_seed.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-${{ matrix.os }}-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
+  sdist:
+    needs:
+      - check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: sdist
+          maturin-version: ${{ needs.check.outputs.maturin }}
+          args: --out dist
+      - run: python3 .github/check_packages.py dist/*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdist
+          path: dist/
+          if-no-files-found: error
+
+  npm-package:
+    needs:
+      - check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: rust aqua:drager/wasm-pack node
+      # The browser reader, as an ES module whose default export loads the .wasm beside it.
+      - run: wasm-pack build --release --target web -- --locked --no-default-features --features wasm
+      - run: npm pack ./pkg --ignore-scripts
+      - run: python3 .github/check_packages.py remoteconf-*.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-tarball
+          path: remoteconf-*.tgz
+          if-no-files-found: error
+
+  crates-io:
+    if: github.ref_type == 'tag' && github.repository == 'dixence/remoteconf'
+    needs:
+      - crate
+      - wheels
+      - sdist
+      - npm-package
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: rust
+      - id: registry
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # The first release must exist before crates.io can issue an OIDC token.
+          curl -fsS -A 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0.1 Safari/605.1.15' \
+            https://index.crates.io/re/mo/remoteconf -o "$RUNNER_TEMP/index"
+          jq -sr --arg v "$version" '"exists=\(any(.[]; .vers == $v))"' "$RUNNER_TEMP/index" >> "$GITHUB_OUTPUT"
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        if: steps.registry.outputs.exists == 'false'
+        id: auth
+      - name: Publish a new version
+        if: steps.registry.outputs.exists == 'false'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked
+
+  pypi:
+    if: github.ref_type == 'tag' && github.repository == 'dixence/remoteconf'
+    needs:
+      - crate
+      - wheels
+      - sdist
+      - npm-package
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{wheel-*,sdist}"
+          path: dist/
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true
+
+  npm:
+    if: github.ref_type == 'tag' && github.repository == 'dixence/remoteconf'
+    needs:
+      - crate
+      - wheels
+      - sdist
+      - npm-package
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Its npm publishes by trusted publishing, which also signs the package's provenance.
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-tarball
+      - name: Publish unless npm has this version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if npm view "remoteconf@$version" version >/dev/null 2>&1; then
+            echo "remoteconf $version is already on npm, skipping."
+            exit 0
+          fi
+          npm publish --access public ./remoteconf-*.tgz
